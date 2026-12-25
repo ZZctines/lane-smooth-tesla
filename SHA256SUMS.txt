@@ -1,2 +1,4 @@
 cd80f22434d5922971b8c1aad18a90baf776e4a26618845fba998fe38c0a624b  libApVizGodot.so.1.0.0
+abfd2767deb40648d5a44ca13d1edcb7cdd85c99d646232eb8528c27f71dba72  libApVizGodot.so.1.0.0.junction-camera
 eb252881917f98b43376123420ab15eb744a8fae80c7d5ee55e8c89fa44fb1d6  ap_visualization.zip
+c03c44875e2a05d2a00d4e99fad0d77129499fb23cba277245d37e66726dacd9  ap_visualization.zip.type4-spacing

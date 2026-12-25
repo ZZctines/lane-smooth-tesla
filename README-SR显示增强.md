@@ -17,13 +17,21 @@
   · 灰底侧车道权重、本车道基础灰底 0.34、侧车道 0.20、线色 A 进入最后
     四分之一时灰底向零收拢，换道保留 350ms 身份混合。
   · 仅作用于普通 Type 4 车道和原厂平移补线；彩虹/雪地不强加灰底。
+  · 路口鸟瞰视角（junction_camera.py）：左右车道数之和 >= 2 且停止线距离
+    0~25m 时自动切 SR 鸟瞰视角（camera pose 0x13）；绕过 3s 视角锁定。
+  · Type 4 横线标线修正（_build_cz.py）：道路横线（90°）时虚线/双线不再
+    消失；端点 ±0.35m 交叠透射率合成，斜向段底色单独收淡。
 
  成品与校验（车上核对）
  ----------------------
   新库 libApVizGodot.so.1.0.0    2,627,856 B
        SHA cd80f22434d5922971b8c1aad18a90baf776e4a26618845fba998fe38c0a624b
+  +路口鸟瞰 libApVizGodot.so.1.0.0（junction_camera.py）
+       SHA abfd2767deb40648d5a44ca13d1edcb7cdd85c99d646232eb8528c27f71dba72
   新包 ap_visualization.zip     162,966,704 B
        SHA eb252881917f98b43376123420ab15eb744a8fae80c7d5ee55e8c89fa44fb1d6
+  +横线修正 ap_visualization.zip（_build_cz.py）
+       SHA c03c44875e2a05d2a00d4e99fad0d77129499fb23cba277245d37e66726dacd9
 
   原版基线（清完旧层后必须一致）:
     ORIG_LIB=2b302656634bd2acfbfc0e7c4e16c07c253bddf3503e00a7b60e6acda98faa6d

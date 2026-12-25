@@ -6,28 +6,72 @@ OUT.mkdir(parents=True, exist_ok=True)
 stock=(ROOT/'run/2026.26.200.11/driving-visualization/gallery/ap_visualization.zip').read_bytes()
 assert hashlib.sha256(stock).hexdigest()=='c87b77f94d0cb5871e52e81ac01ff29b68f5fd1f41a77a7e33fe004ced9eabf0'
 def shading(shader):
-    # Fill widths are measured laterally at the same longitudinal coordinate.
-    # Godot also translates the map template on this axis. Keep the original
-    # normal-vector offset for actual paint strokes, including double lines.
-    pos=b'rotate(vec2(lat * u_weight, 0.0), -atan(dir.y, dir.x))'
-    assert shader.count(pos)==1
-    new=shader.replace(pos,b'u_dashed < -6.0 ? vec2(lat*mix(-6.0-u_dashed,4.0*color.r,lon),0.0) : '+pos)
+    # Keep the Hermite centerline. Its unit tangent supplies both the along-line
+    # coordinate and the cross-line offset in the original Godot axis order.
+    # drawDoubleLaneSpline sends two X translations of +/-0.175 m.
+    # Turn only those into normal offsets. Map copies keep their original X shift.
+    # Each fill arrives as a separate segment. Extend only the two end rows
+    # to share a short transition with any adjoining segment.
+    # The existing strip() drops spans when forward-sliced half-width reaches
+    # 4 m. Soften the last metre on oblique spans only, never the marking.
+    begin=shader.index(b'vec3 point(')
+    end=shader.index(b'vec3 worldPos',begin)
+    new=shader[:begin]+b"""
+const float rim=0.35;
+void vertex() {
+    float lat=VERTEX.x;
+    float lon=VERTEX.z+0.5;
+    vec3 e=c2-c1;
+    vec3 a=c1d+c2d-2.0*e;
+    vec3 q=e-c1d-a;
+    vec3 p=c1+lon*(c1d+lon*(q+lon*a));
+    vec2 t=(c1d+lon*(2.0*q+3.0*lon*a)).xy;
+    if(length(t)<0.0001) t=e.xy;
+    t=length(t)>0.0001?normalize(t):vec2(1.0,0.0);
+    v_uv=vec2(lat,dot(p.xy,t));
+    float b=WORLD_MATRIX[3].x;
+    if(abs(abs(b)-0.175)>0.001) b=0.0;
+    vec2 w=t*(lat*u_weight+b)-vec2(b,0.0);
+    if(u_dashed < -6.0) {
+        float hw=mix(-6.0-u_dashed,4.0*color.r,lon);
+        w=vec2(lat*hw,0.0);
+        v_uv.y=1.0-smoothstep(3.0,4.0,hw)*(1.0-smoothstep(0.6,0.9,abs(t.x)));
+        if(abs(lon-0.5)>0.499)
+            p.xy+=(2.0*lon-1.0)*rim*vec2(1.0,t.y/max(t.x,0.35));
+    }
+    v_pos=vec4(w.x-p.y,-p.z,-p.x-w.y,1.0);
+    """+shader[end:]
+    # A short feather at each dash end, independent of the visibility envelope.
+    # Preserve solid strokes and the fill at full pattern opacity.
+    begin=new.index(b'float factor = smoothstep(')
+    end=new.index(b'float feather',begin)
+    new=new[:begin]+b"""
+    float alpha=1.0;
+    if(u_dashed > -1.0) {
+        float cut=u_dashed*(1.0-smoothstep(-1.0,-0.5,u_dashed));
+        alpha=smoothstep(-0.08,0.08,sin(v_uv.y*0.5+u_distance)-cut);
+    }
+    """+new[end:]
     new=new.replace(b'ALPHA = clamp(',b"""
     if (u_dashed < -6.0) {
         float x=abs(v_uv.x);
-        feather=(1.0-0.16*x*x)*(1.0-smoothstep(0.90,1.0,x));
-        alpha=1.0;
+        feather=v_uv.y*(1.0-0.16*x*x)*(1.0-smoothstep(0.90,1.0,x));
     }
     float z=-v_pos.z;
     float d=clamp(u_span.y/0.97,1.0,200.0);
     float fade=1.0-smoothstep(0.2*d,d,z);
     if(z<0.0 && u_span.y!=0.0) fade=1.0-z/u_span.y;
-    ALPHA = clamp(""")
+    float opacity=clamp(""")
     new=new.replace(b'(1.0-(-v_pos.z/u_span.y))',b'fade')
-    new=new.replace(b'ALBEDO = color.rgb;',b'ALBEDO = (u_dashed < -6.0) ? vec3(color.g) : color.rgb;')
-    new=new[:new.index(b'vec3 billboard')] + new[new.index(b'void vertex()'):]
-    new=re.sub(rb'vec3 cam = [^;]*;', b'',new)
-    new=re.sub(rb'billboard *\(cam, spline, vec3\(pos, 0.0\)\)',b'vec3(pos,0.0)',new)
+    # Difference of two smooth steps forms a partition of unity where adjacent
+    # fill segments meet. Compose in transmittance to avoid a dark seam.
+    new=new.replace(b'ALBEDO = color.rgb;',b"""
+    if(u_dashed < -6.0){
+        float f=smoothstep(-rim,rim,z-c1.x)-smoothstep(-rim,rim,z-c2.x);
+        if(f<1.0) opacity=1.0-pow(1.0-opacity,f);
+    }
+    ALPHA=opacity;
+    ALBEDO = (u_dashed < -6.0) ? vec3(color.g) : color.rgb;""")
     new=re.sub(rb'//[^\n]*',b'',new)
     return b'\n'.join(i.strip() for i in new.splitlines() if i.strip())
 def palette(src,theme):

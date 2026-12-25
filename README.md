@@ -45,11 +45,18 @@ Tesla（INFOZ 2026.26.200.11）的 SR（自动驾驶可视化 BEV）显示补丁
 | hook `gold` | `0x1896F0` | 双黄线单笔黄色 | 双黄线只染一笔黄 #E5A900 |
 | hook `side`/`ego` | `0x14B8DF`, `0x14C29A`, `0x14C0D4` | 车道侧线 / 本车道提交 | 左侧 / 右侧提交、本车道首次提交；新版改走 `lane_smooth.c` 代码页 |
 
-### 3. 资源包（`ap_visualization.zip`）
+### 3. 路口鸟瞰视角（`junction_camera.py`）
+
+| 条件 / 位置 | 功能增强 | 实现效果 |
+|---|---|---|
+| `0x141b10` 判定代码块 | 路口鸟瞰自动切视角 | 左右车道数之和 `mapLanesTotalUnfiltered()` ≥ 2，且停止线距离 `stopLineDistance()` 在 0~25m → 自动切到 SR 鸟瞰视角（camera pose `0x13`） |
+| `0x142992` / `0x14193b` | 回退与计时器绕过 | 不满足时回原判定路径（`active` 清零，原 Type 23 不会误选 pose 19）；绕过 pose 0x13 的 3s 视角间锁定，保留同 pose 抑制与正常混合 |
+
+### 4. 资源包（`ap_visualization.zip`）
 
 | 文件 | 改动 |
 |---|---|
-| `shaders/spline_segment.shader` | 灰底顶点横向偏移（`u_dashed < -6.0` 分支）；200m 动态衰减；灰底用 `color.g` 作为 ALBEDO；归一化 alpha 羽化 |
+| `shaders/spline_segment.shader` | 灰底顶点横向偏移（`u_dashed < -6.0` 分支）；200m 动态衰减；灰底用 `color.g` 作为 ALBEDO；归一化 alpha 羽化；**Type 4 横线修正**：虚线相位改用沿切线投影 `dot(p.xy,t)`，端点 ±0.35m 交叠（透射率合成），斜向段底色单独收淡 —— 90° 横线时标线不再消失 |
 | `skins/m3_day_colors.tres` / `m3_night_colors.tres` / `m3_daydark_colors.tres` | 日夜车道线配色（`lane_line_disengaged` / `lane_line_unavailable` 两色白/灰） |
 
 保留：原双黄线单笔、200m 上限、三套皮肤日夜配色。
@@ -71,7 +78,9 @@ Tesla（INFOZ 2026.26.200.11）的 SR（自动驾驶可视化 BEV）显示补丁
 
 - `README-SR显示增强.md` — 实车执行逐行操作（前置条件、多层清理、上传、绑定、校验、回退）
 - `source/` — 构建与测试脚本（不随仓库分发编译产物）
-  - `_build_ca.py` / `_build_cz.py` — 生成新库与新资源包
+  - `_build_ca.py` — 生成新库（dd 补丁 + lane_smooth 注入）
+  - `_build_cz.py` — 生成新资源包（shader + tres）
+  - `junction_camera.py` — 路口鸟瞰视角（在 smooth 库上打 3 处补丁）
   - `lane_smooth.c` — 车道平滑渲染逻辑与渲染 hook（绘制帧、权重、侧线、ego、金线）
   - `native.py` / `smooth.py` — ELF 注入与代码编译
   - `test_smooth.c` / `tests/` — 离线函数测试与 QEMU 测试
@@ -81,8 +90,10 @@ Tesla（INFOZ 2026.26.200.11）的 SR（自动驾驶可视化 BEV）显示补丁
 
 | 文件 | SHA-256 |
 |---|---|
-| `libApVizGodot.so.1.0.0` | `cd80f22434d5922971b8c1aad18a90baf776e4a26618845fba998fe38c0a624b` |
-| `ap_visualization.zip` | `eb252881917f98b43376123420ab15eb744a8fae80c7d5ee55e8c89fa44fb1d6` |
+| `libApVizGodot.so.1.0.0`（SR 增强基线） | `cd80f22434d5922971b8c1aad18a90baf776e4a26618845fba998fe38c0a624b` |
+| `libApVizGodot.so.1.0.0`（+ 路口鸟瞰视角） | `abfd2767deb40648d5a44ca13d1edcb7cdd85c99d646232eb8528c27f71dba72` |
+| `ap_visualization.zip`（SR 增强基线） | `eb252881917f98b43376123420ab15eb744a8fae80c7d5ee55e8c89fa44fb1d6` |
+| `ap_visualization.zip`（+ Type 4 横线修正） | `c03c44875e2a05d2a00d4e99fad0d77129499fb23cba277245d37e66726dacd9` |
 
 原版基线（清完旧层后必须一致）：
 
@@ -92,6 +103,21 @@ ORIG_ZIP=c87b77f94d0cb5871e52e81ac01ff29b68f5fd1f41a77a7e33fe004ced9eabf0
 ```
 
 旧合并版（将被本版替换）：`f557ffa7…` / `ddd2aff1…`
+
+## 构建（脚本复现）
+
+```bash
+# 设置源根目录（默认当前目录），结构见下方说明
+export CARRAW_ROOT=/path/to/rawbin
+python source/_build_ca.py      # 生成 libApVizGodot.so.1.0.0（SR 增强基线 cd80f224…）
+python source/_build_cz.py      # 生成 ap_visualization.zip（Type4 横线 c03c4487…）
+python source/junction_camera.py --side-min 2
+                                # 在 smooth 库上打路口鸟瞰补丁 → abfd2767…
+```
+
+需要 Python3 + pyelftools + keystone-engine（`junction_camera.py`）+ 原版输入文件。
+`CARRAW_ROOT` 下需有 `run/2026.26.200.11/driving-visualization/...`（原版库/zip）与
+`run/2026.26.200.11/car-menu-smooth/`（输出目录）。
 
 ## 安装摘要
 
